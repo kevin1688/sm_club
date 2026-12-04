@@ -11,6 +11,8 @@ import {
   recordsToCsv,
   removeOneAtIndex,
   resolveActiveWheelMode,
+  resolveDrawFlowMode,
+  shouldSkipAmountWheel,
   shouldSkipParticipantWheel,
 } from './drawLogic';
 import type { DrawRecord } from '../types';
@@ -88,17 +90,33 @@ describe('drawLogic', () => {
     expect(removeOneAtIndex([100, 200, 100], 0)).toEqual([200, 100]);
   });
 
-  it('skips participant wheel and switches directly to amount wheel when only 1 participant exists', () => {
-    expect(shouldSkipParticipantWheel('ready-participant', 1)).toBe(true);
-    expect(shouldSkipParticipantWheel('ready-participant', 0)).toBe(false);
-    expect(shouldSkipParticipantWheel('ready-participant', 2)).toBe(false);
-    expect(shouldSkipParticipantWheel('spinning-participant', 1)).toBe(false);
+  it('handles draw flow modes including 1x1 guard, single-bidder direct price, and single-price direct reveal', () => {
+    expect(resolveDrawFlowMode(0, 3)).toBe('blocked-empty');
+    expect(resolveDrawFlowMode(3, 0)).toBe('blocked-empty');
+    expect(resolveDrawFlowMode(1, 1)).toBe('blocked-both-single');
+    expect(resolveDrawFlowMode(1, 3)).toBe('direct-amount');
+    expect(resolveDrawFlowMode(4, 1)).toBe('direct-participant');
+    expect(resolveDrawFlowMode(4, 3)).toBe('two-stage');
 
-    expect(resolveActiveWheelMode('ready-participant', 1)).toBe('amount');
-    expect(resolveActiveWheelMode('ready-participant', 2)).toBe('participant');
-    expect(resolveActiveWheelMode('ready-participant', 0)).toBe('participant');
-    expect(resolveActiveWheelMode('participant-locked', 2)).toBe('amount');
-    expect(resolveActiveWheelMode('spinning-amount', 1)).toBe('amount');
+    // Guard prevents skipping participant wheel when BOTH are 1
+    expect(shouldSkipParticipantWheel('ready-participant', 1, 1)).toBe(false);
+    expect(shouldSkipParticipantWheel('ready-participant', 1, 2)).toBe(true);
+    expect(shouldSkipParticipantWheel('ready-participant', 0, 2)).toBe(false);
+    expect(shouldSkipParticipantWheel('ready-participant', 2, 2)).toBe(false);
+    expect(shouldSkipParticipantWheel('spinning-participant', 1, 2)).toBe(false);
+
+    // Single amount skips Stage 2 only when participants >= 2
+    expect(shouldSkipAmountWheel('ready-participant', 1, 1)).toBe(false);
+    expect(shouldSkipAmountWheel('ready-participant', 3, 1)).toBe(true);
+    expect(shouldSkipAmountWheel('spinning-participant', 3, 1)).toBe(true);
+    expect(shouldSkipAmountWheel('ready-participant', 3, 2)).toBe(false);
+
+    expect(resolveActiveWheelMode('ready-participant', 1, 3)).toBe('amount');
+    expect(resolveActiveWheelMode('ready-participant', 1, 1)).toBe('participant');
+    expect(resolveActiveWheelMode('ready-participant', 3, 1)).toBe('participant');
+    expect(resolveActiveWheelMode('ready-participant', 2, 2)).toBe('participant');
+    expect(resolveActiveWheelMode('participant-locked', 2, 2)).toBe('amount');
+    expect(resolveActiveWheelMode('spinning-amount', 1, 3)).toBe('amount');
   });
 
   it('merges local and remote records without duplicates and sorts newest first', () => {

@@ -10,6 +10,7 @@ import {
   TrendingDown,
   TrendingUp,
   Gem,
+  AlertTriangle,
 } from 'lucide-react';
 import { CURRENCY_UNITS, type DrawSettings } from '../types';
 import { formatAmount, parseAmountInput, parseParticipantInput } from '../utils/drawLogic';
@@ -43,6 +44,7 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
   const [amountDraft, setAmountDraft] = useState('');
 
   const currencyUnit = settings.currencyUnit;
+  const bothSingleBlocked = participants.length === 1 && amounts.length === 1;
   const uniqueAmounts = Array.from(new Set(amounts));
   const hasMinMax = uniqueAmounts.length >= 2;
   const minAmount = hasMinMax ? Math.min(...amounts) : null;
@@ -87,6 +89,19 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
           <span>載入模擬範例</span>
         </button>
       </div>
+
+      {/* Both-Single Guard Warning */}
+      {bothSingleBlocked && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-[#F43F5E]/60 bg-[#F43F5E]/15 px-3.5 py-2.5 text-xs text-[#FFE4E6]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]" aria-hidden="true" />
+          <p className="leading-relaxed">
+            <strong>防呆提醒：</strong>人物與金額不能同時只有 1 筆，請至少為「人物 ID」或「抽獎金額」再新增 1 筆（達 2 筆以上）才能啟動輪盤。
+          </p>
+        </div>
+      )}
 
       {/* Section 0: Auction Target Item */}
       <section aria-labelledby="auction-item-heading" className="space-y-2">

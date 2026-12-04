@@ -24,6 +24,7 @@ import {
   Minimize2,
   Eye,
   EyeOff,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   type CurrencyUnit,
@@ -52,6 +53,8 @@ import {
   mergeDrawRecords,
   removeOneAtIndex,
   resolveActiveWheelMode,
+  resolveDrawFlowMode,
+  shouldSkipAmountWheel,
   shouldSkipParticipantWheel,
 } from './utils/drawLogic';
 import { normalizeRoomCode } from './utils/danmakuLogic';
@@ -448,21 +451,39 @@ export function App() {
   const displayRecords = isLiveViewer ? (viewerSnapshot?.records ?? records) : records;
   const displayShowOverlay = isLiveViewer ? viewerShowOverlay : showResultOverlay;
 
+  const displayFlowMode = resolveDrawFlowMode(
+    displayParticipants.length,
+    displayAmounts.length
+  );
+  const hostFlowMode = resolveDrawFlowMode(participants.length, amounts.length);
+
+  const isBothSingleBlocked =
+    displayStage === 'ready-participant' && displayFlowMode === 'blocked-both-single';
   const isSingleParticipantDirect = shouldSkipParticipantWheel(
     displayStage,
-    displayParticipants.length
+    displayParticipants.length,
+    displayAmounts.length
   );
+  const isSingleAmountDirect = shouldSkipAmountWheel(
+    displayStage,
+    displayParticipants.length,
+    displayAmounts.length
+  );
+
   const effectiveLockedWinner =
     displayLockedWinner ??
     (isSingleParticipantDirect && displayParticipants[0]
       ? { id: displayParticipants[0], index: 0 }
       : null);
+  const effectiveFixedAmount =
+    isSingleAmountDirect && displayAmounts[0] !== undefined ? displayAmounts[0] : null;
 
   const isSpinning =
     displayStage === 'spinning-participant' || displayStage === 'spinning-amount';
   const wheelMode: 'participant' | 'amount' = resolveActiveWheelMode(
     displayStage,
-    displayParticipants.length
+    displayParticipants.length,
+    displayAmounts.length
   );
 
   // Build wheel items with MIN/MAX badges for amount mode
@@ -505,11 +526,11 @@ export function App() {
   const canStartDraw =
     !isLiveViewer &&
     !isSpinning &&
-    (stage === 'ready-participant'
-      ? participants.length > 0 && amounts.length > 0
+    (stage === 'result-revealed'
+      ? true
       : stage === 'participant-locked'
         ? amounts.length > 0
-        : participants.length > 0 && amounts.length > 0);
+        : hostFlowMode !== 'blocked-empty' && hostFlowMode !== 'blocked-both-single');
 
   const performGitHubSync = useCallback(
     async (config: GitHubConfig, targetRecords: DrawRecord[], customMsg?: string) => {
@@ -590,11 +611,22 @@ export function App() {
         setActiveTab('pool');
         return;
       }
-      if (participants.length === 1) {
+      if (hostFlowMode === 'blocked-both-single') {
+        showToast('error', '人物與金額不能同時只有 1 筆，請至少其中一邊新增至 2 筆以上！');
+        setActiveTab('pool');
+        return;
+      }
+      if (hostFlowMode === 'direct-amount') {
         const soleBidder = participants[0];
         setLockedWinner({ id: soleBidder, index: 0 });
         emitSystemDanmaku(
           `本輪僅「${soleBidder}」一人競標，直接進入標價抽選！`,
+          'system-info',
+          'gold'
+        );
+      } else if (hostFlowMode === 'direct-participant') {
+        emitSystemDanmaku(
+          `本輪一口價 ${formatAmount(amounts[0], settings.currencyUnit)}，直接抽出得標人物！`,
           'system-info',
           'gold'
         );
@@ -615,8 +647,10 @@ export function App() {
     isLiveViewer,
     isSpinning,
     stage,
+    hostFlowMode,
     participants,
-    amounts.length,
+    amounts,
+    settings.currencyUnit,
     handleResetToParticipantStage,
     showToast,
     emitSystemDanmaku,
@@ -676,15 +710,20 @@ export function App() {
         command.mode === 'amount'
           ? (lockedWinner?.id ?? (participants.length === 1 ? participants[0] : undefined))
           : undefined;
+      const fixedAmount =
+        command.mode === 'participant' && amounts.length === 1 ? amounts[0] : undefined;
       const enriched: SyncedSpinCommand = {
         ...command,
         ...(lockedWinnerId ? { lockedWinnerId } : {}),
+        ...(fixedAmount !== undefined
+          ? { fixedAmount, fixedCurrencyUnit: settings.currencyUnit }
+          : {}),
         initialElapsedMs: 0,
       };
       activeHostSpinRef.current = enriched;
       void realtimeRoomService.broadcastSpinStart(enriched);
     },
-    [isLiveHost, connectionState, lockedWinner, participants]
+    [isLiveHost, connectionState, lockedWinner, participants, amounts, settings.currencyUnit]
   );
 
   const handleSpinComplete = useCallback(
@@ -702,6 +741,44 @@ export function App() {
         if (wheelMode === 'participant') {
           const winnerId = String(item.rawValue);
           setViewerLockedWinner({ id: winnerId, index: selectedIndex });
+
+          // Single fixed amount: go straight to full winner reveal screen!
+          const syncedFixedAmount =
+            externalSpin?.fixedAmount ??
+            (displayAmounts.length === 1 ? displayAmounts[0] : undefined);
+          if (syncedFixedAmount !== undefined) {
+            const hostRec = pendingViewerResultRef.current;
+            const resolvedUnit =
+              hostRec?.currencyUnit ?? externalSpin?.fixedCurrencyUnit ?? displayCurrencyUnit;
+            const revealed: DrawRecord = hostRec ?? {
+              id: `vrec_${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              itemName: displayItemName,
+              winnerId,
+              amount: syncedFixedAmount,
+              currencyUnit: resolvedUnit,
+              tier: 'normal',
+              poolMin: syncedFixedAmount,
+              poolMax: syncedFixedAmount,
+              participantCount: displayParticipants.length,
+              amountCount: 1,
+            };
+            pendingViewerResultRef.current = null;
+            setViewerLatestRecord(revealed);
+            setViewerStage('result-revealed');
+            setSpotlightBanner(
+              `${winnerId} × ${formatAmount(revealed.amount, revealed.currencyUnit)}`
+            );
+            resultOverlayTimerRef.current = window.setTimeout(() => {
+              resultOverlayTimerRef.current = null;
+              soundEngine.playNormalResult();
+              setSpotlightActive(false);
+              setSpotlightBanner(null);
+              setViewerShowOverlay(true);
+            }, stage2HoldMs);
+            return;
+          }
+
           setViewerStage('participant-locked');
           soundEngine.playParticipantLocked();
           setSpotlightBanner(`鎖定得標者：${winnerId}`);
@@ -762,6 +839,71 @@ export function App() {
       if (wheelMode === 'participant') {
         const winnerId = String(item.rawValue);
         setLockedWinner({ id: winnerId, index: selectedIndex });
+
+        // Only 1 amount in pool -> skip Stage 2 and reveal final winner screen directly!
+        if (amounts.length === 1) {
+          const drawnAmount = amounts[0];
+          const resolvedItemName = itemName.trim() || '未指定項目';
+          const resolvedUnit = settings.currencyUnit.trim() || '天幣';
+
+          const newRecord: DrawRecord = {
+            id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            timestamp: new Date().toISOString(),
+            itemName: resolvedItemName,
+            winnerId,
+            amount: drawnAmount,
+            currencyUnit: resolvedUnit,
+            tier: 'normal',
+            poolMin: drawnAmount,
+            poolMax: drawnAmount,
+            participantCount: participants.length,
+            amountCount: 1,
+            syncedToGitHub: false,
+          };
+
+          const nextRecords = [newRecord, ...recordsRef.current];
+          setRecords(nextRecords);
+          setLatestRecord(newRecord);
+          setStage('result-revealed');
+          setSpotlightBanner(`${winnerId} × ${formatAmount(drawnAmount, resolvedUnit)}`);
+
+          resultOverlayTimerRef.current = window.setTimeout(() => {
+            resultOverlayTimerRef.current = null;
+            soundEngine.playNormalResult();
+            setSpotlightActive(false);
+            setSpotlightBanner(null);
+            setShowResultOverlay(true);
+          }, stage2HoldMs);
+
+          if (isLiveHost && connectionState === 'connected') {
+            void realtimeRoomService.broadcastSpinResult(newRecord);
+            emitSystemDanmaku(
+              `恭喜「${winnerId}」以一口價 ${formatAmount(drawnAmount, resolvedUnit)} 得標「${resolvedItemName}」！`,
+              'system-info',
+              'gold'
+            );
+          }
+
+          if (settings.removeWinnerAfterDraw) {
+            setParticipants((prev) => removeOneAtIndex(prev, selectedIndex));
+          }
+          if (settings.removeAmountAfterDraw) {
+            setAmounts((prev) => removeOneAtIndex(prev, 0));
+          }
+
+          if (githubConfig.autoSync && isGitHubWriteReady(githubConfig)) {
+            void performGitHubSync(
+              githubConfig,
+              nextRecords,
+              `chore(draw): [${resolvedItemName}] ${winnerId} won ${formatAmount(drawnAmount, resolvedUnit)} (fixed)`
+            );
+          } else {
+            setSyncStatus('local-only');
+            setSyncError(null);
+          }
+          return;
+        }
+
         setStage('participant-locked');
         soundEngine.playParticipantLocked();
         showToast('info', `已鎖定得標者「${winnerId}」，請手動點擊開始抽金額！`);
@@ -871,6 +1013,7 @@ export function App() {
       isLiveHost,
       connectionState,
       wheelMode,
+      externalSpin,
       viewerLockedWinner,
       displayAmounts,
       displayItemName,
@@ -1141,9 +1284,13 @@ export function App() {
           ? `等待主持人為「${effectiveLockedWinner?.id ?? ''}」啟動金額輪盤...`
           : displayStage === 'result-revealed'
             ? '本輪已揭曉，等待主持人開啟下一輪...'
-            : isSingleParticipantDirect && effectiveLockedWinner
-              ? `僅 1 人競標（${effectiveLockedWinner.id}），等待主持人直接抽標價...`
-              : '等待主持人啟動抽獎...'
+            : isBothSingleBlocked
+              ? '等待主持人新增名單或金額（不可同為 1 筆）...'
+              : isSingleParticipantDirect && effectiveLockedWinner
+                ? `僅 1 人競標（${effectiveLockedWinner.id}），等待主持人直接抽標價...`
+                : isSingleAmountDirect && effectiveFixedAmount !== null
+                  ? `一口價 ${formatAmount(effectiveFixedAmount, displayCurrencyUnit)}，等待主持人抽得標人物...`
+                  : '等待主持人啟動抽獎...'
     : stage === 'spinning-participant'
       ? '人物輪盤旋轉中...'
       : stage === 'spinning-amount'
@@ -1154,9 +1301,13 @@ export function App() {
             : '第二步：開始抽獎金額'
           : stage === 'result-revealed'
             ? '準備下一輪抽獎'
-            : isSingleParticipantDirect && effectiveLockedWinner
-              ? `僅 1 人競標：直接為「${effectiveLockedWinner.id}」抽標價`
-              : '開始抽獎（第一步：抽人物）';
+            : isBothSingleBlocked
+              ? '人物與金額不可同為 1 筆（請先新增項目）'
+              : isSingleParticipantDirect && effectiveLockedWinner
+                ? `僅 1 人競標：直接為「${effectiveLockedWinner.id}」抽標價`
+                : isSingleAmountDirect && effectiveFixedAmount !== null
+                  ? `一口價 ${formatAmount(effectiveFixedAmount, displayCurrencyUnit)}：直接抽得標人物`
+                  : '開始抽獎（第一步：抽人物）';
 
   const currentStepNumber =
     displayStage === 'result-revealed'
@@ -1341,13 +1492,14 @@ export function App() {
         {/* Step Progress Strip */}
         <div className="mb-6 flex flex-wrap items-center justify-center gap-2 sm:gap-4">
           {[
-            { step: 1, title: 'STEP 1 抽人物 ID', icon: Users },
-            { step: 2, title: 'STEP 2 抽得標金額', icon: Coins },
+            { step: 1, title: isSingleParticipantDirect ? 'STEP 1 唯一競標者鎖定' : 'STEP 1 抽人物 ID', icon: Users },
+            { step: 2, title: isSingleAmountDirect ? 'STEP 2 一口價已鎖定' : 'STEP 2 抽得標金額', icon: Coins },
             { step: 3, title: 'STEP 3 動畫揭曉與紀錄', icon: CheckCircle2 },
           ].map((item, idx) => {
             const Icon = item.icon;
             const active = currentStepNumber === item.step;
-            const done = currentStepNumber > item.step;
+            const done =
+              currentStepNumber > item.step || (item.step === 2 && isSingleAmountDirect);
             return (
               <React.Fragment key={item.step}>
                 <div
@@ -1396,6 +1548,12 @@ export function App() {
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#7C3AED]/25 px-2.5 py-1 text-xs font-bold text-[#EDE9FE]">
                       <Users className="h-3.5 w-3.5 text-[#C4B5FD]" aria-hidden="true" />
                       <span>得標者：{effectiveLockedWinner.id}</span>
+                    </span>
+                  )}
+                  {effectiveFixedAmount !== null && (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F59E0B]/20 px-2.5 py-1 text-xs font-bold text-[#FDE68A] tabular-nums">
+                      <Coins className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
+                      <span>一口價：{formatAmount(effectiveFixedAmount, displayCurrencyUnit)}</span>
                     </span>
                   )}
                   <span
@@ -1551,12 +1709,19 @@ export function App() {
                               : displayLatestRecord.tier === 'max'
                                 ? 'border-[#F43F5E]/70 bg-[#F43F5E]/20'
                                 : 'border-[#F59E0B]/60 bg-[#F59E0B]/15'
-                            : 'border-white/10 bg-[#0F0F23]/75'
+                            : effectiveFixedAmount !== null
+                              ? 'border-[#F59E0B]/65 bg-[#F59E0B]/15 shadow-[0_0_24px_rgba(245,158,11,0.18)]'
+                              : 'border-white/10 bg-[#0F0F23]/75'
                           }`}
                       >
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
                           <Coins className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
                           <span>本輪得標金額</span>
+                          {effectiveFixedAmount !== null && !displayLatestRecord && (
+                            <span className="rounded-full bg-[#F59E0B]/25 px-2 py-0.5 text-[10px] font-bold text-[#FDE68A]">
+                              一口價・免抽金額
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
                           <span
@@ -1566,12 +1731,16 @@ export function App() {
                                   : displayLatestRecord.tier === 'max'
                                     ? 'text-[#FB7185]'
                                     : 'text-[#FDE68A]'
-                                : 'text-[#94A3B8]'
+                                : effectiveFixedAmount !== null
+                                  ? 'text-[#FDE68A]'
+                                  : 'text-[#94A3B8]'
                               }`}
                           >
                             {displayLatestRecord
                               ? formatAmount(displayLatestRecord.amount, displayLatestRecord.currencyUnit)
-                              : '待抽出...'}
+                              : effectiveFixedAmount !== null
+                                ? formatAmount(effectiveFixedAmount, displayCurrencyUnit)
+                                : '待抽出...'}
                           </span>
                           {displayLatestRecord?.tier === 'min' && (
                             <Crown className="h-4 w-4 shrink-0 text-[#FDE68A]" aria-hidden="true" />
@@ -1624,6 +1793,20 @@ export function App() {
                 {/* Primary Stage Controls (Hidden during Spotlight to keep focus pure) */}
                 {!spotlightActive && (
                   <div className="mt-6 flex w-full max-w-md flex-col gap-2.5">
+                    {isBothSingleBlocked && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-xl border border-[#F43F5E]/60 bg-[#F43F5E]/15 px-3.5 py-2.5 text-xs font-medium text-[#FFE4E6]"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 h-4 w-4 shrink-0 text-[#FB7185]"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          人物與金額不能同時只有 1 筆，請至少其中一邊新增至 2 筆以上才能啟動轉盤。
+                        </span>
+                      </div>
+                    )}
                     {isLiveViewer ? (
                       <div className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl border border-[#7C3AED]/45 bg-[#17142E]/90 px-4 py-3 text-xs font-bold text-[#DDD6FE]">
                         <Tv className="h-4 w-4 text-[#A78BFA] shrink-0" aria-hidden="true" />

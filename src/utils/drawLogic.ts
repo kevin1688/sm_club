@@ -1,14 +1,63 @@
 import type { AmountTier, DrawRecord, DrawStageStep } from '../types';
 
+export type DrawFlowMode =
+  | 'blocked-empty'
+  | 'blocked-both-single'
+  | 'direct-amount'
+  | 'direct-participant'
+  | 'two-stage';
+
 /**
- * When preparing a new round and only 1 participant is in the pool,
+ * Resolve the overall draw flow mode based on participant & amount counts.
+ * Enforces guard: cannot spin when BOTH participantCount === 1 and amountCount === 1.
+ */
+export function resolveDrawFlowMode(
+  participantCount: number,
+  amountCount: number
+): DrawFlowMode {
+  if (participantCount <= 0 || amountCount <= 0) {
+    return 'blocked-empty';
+  }
+  if (participantCount === 1 && amountCount === 1) {
+    return 'blocked-both-single';
+  }
+  if (participantCount === 1 && amountCount >= 2) {
+    return 'direct-amount';
+  }
+  if (participantCount >= 2 && amountCount === 1) {
+    return 'direct-participant';
+  }
+  return 'two-stage';
+}
+
+/**
+ * When preparing a new round and ONLY participants has 1 entry (amounts >= 2),
  * skip spinning the participant wheel and go straight to spinning the price/amount wheel.
  */
 export function shouldSkipParticipantWheel(
   stage: DrawStageStep,
-  participantCount: number
+  participantCount: number,
+  amountCount = 2
 ): boolean {
-  return stage === 'ready-participant' && participantCount === 1;
+  return (
+    stage === 'ready-participant' &&
+    resolveDrawFlowMode(participantCount, amountCount) === 'direct-amount'
+  );
+}
+
+/**
+ * When ONLY amounts has 1 entry (participants >= 2),
+ * spin the participant wheel and go straight to the winner reveal screen after it lands.
+ */
+export function shouldSkipAmountWheel(
+  stage: DrawStageStep,
+  participantCount: number,
+  amountCount: number
+): boolean {
+  return (
+    (stage === 'ready-participant' || stage === 'spinning-participant') &&
+    resolveDrawFlowMode(participantCount, amountCount) === 'direct-participant'
+  );
 }
 
 /**
@@ -16,9 +65,10 @@ export function shouldSkipParticipantWheel(
  */
 export function resolveActiveWheelMode(
   stage: DrawStageStep,
-  participantCount: number
+  participantCount: number,
+  amountCount = 2
 ): 'participant' | 'amount' {
-  if (shouldSkipParticipantWheel(stage, participantCount)) {
+  if (shouldSkipParticipantWheel(stage, participantCount, amountCount)) {
     return 'amount';
   }
   return stage === 'ready-participant' || stage === 'spinning-participant'

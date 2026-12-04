@@ -32,6 +32,9 @@ export interface SyncedSpinCommand {
   durationMs: number;
   /** Optional pre-locked winner ID when skipping Stage 1 (single participant direct price spin) */
   lockedWinnerId?: string;
+  /** Optional fixed amount when skipping Stage 2 (single amount direct reveal after participant spin) */
+  fixedAmount?: number;
+  fixedCurrencyUnit?: string;
   /** Host timestamp when spin started (used strictly relative to host's sentAt for late joiners) */
   startedAt: number;
   /** Elapsed milliseconds already passed when received (0 for live broadcast, >0 for late join snapshot) */
