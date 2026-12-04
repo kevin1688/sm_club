@@ -1,1 +1,41 @@
-[]
+[
+  {
+    "id": "rec_1796319153794_5iz0a",
+    "timestamp": "2026-12-03T17:32:33.794Z",
+    "itemName": "隱斗",
+    "winnerId": "巴風斯",
+    "amount": 9000,
+    "currencyUnit": "W天幣",
+    "tier": "normal",
+    "poolMin": 8000,
+    "poolMax": 10000,
+    "participantCount": 1,
+    "amountCount": 9
+  },
+  {
+    "id": "rec_1796318896178_a70qk",
+    "timestamp": "2026-12-03T17:28:16.178Z",
+    "itemName": "魔法龍蛋",
+    "winnerId": "LISA",
+    "amount": 4000,
+    "currencyUnit": "W天幣",
+    "tier": "normal",
+    "poolMin": 3000,
+    "poolMax": 5000,
+    "participantCount": 1,
+    "amountCount": 9
+  },
+  {
+    "id": "rec_1795797478205_ezmjc",
+    "timestamp": "2026-11-27T16:37:58.205Z",
+    "itemName": "底腰帶",
+    "winnerId": "大包哥",
+    "amount": 2,
+    "currencyUnit": "天幣E",
+    "tier": "normal",
+    "poolMin": 2,
+    "poolMax": 2,
+    "participantCount": 20,
+    "amountCount": 1
+  }
+]
