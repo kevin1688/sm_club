@@ -1,4 +1,30 @@
-import type { AmountTier, DrawRecord } from '../types';
+import type { AmountTier, DrawRecord, DrawStageStep } from '../types';
+
+/**
+ * When preparing a new round and only 1 participant is in the pool,
+ * skip spinning the participant wheel and go straight to spinning the price/amount wheel.
+ */
+export function shouldSkipParticipantWheel(
+  stage: DrawStageStep,
+  participantCount: number
+): boolean {
+  return stage === 'ready-participant' && participantCount === 1;
+}
+
+/**
+ * Resolve which wheel ('participant' or 'amount') should be displayed and spun for the current stage.
+ */
+export function resolveActiveWheelMode(
+  stage: DrawStageStep,
+  participantCount: number
+): 'participant' | 'amount' {
+  if (shouldSkipParticipantWheel(stage, participantCount)) {
+    return 'amount';
+  }
+  return stage === 'ready-participant' || stage === 'spinning-participant'
+    ? 'participant'
+    : 'amount';
+}
 
 /**
  * Parse multiline / comma / whitespace separated participant IDs.

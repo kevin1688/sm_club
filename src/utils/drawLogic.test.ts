@@ -10,6 +10,8 @@ import {
   parseParticipantInput,
   recordsToCsv,
   removeOneAtIndex,
+  resolveActiveWheelMode,
+  shouldSkipParticipantWheel,
 } from './drawLogic';
 import type { DrawRecord } from '../types';
 
@@ -84,6 +86,19 @@ describe('drawLogic', () => {
 
   it('removes only one instance at the specified index', () => {
     expect(removeOneAtIndex([100, 200, 100], 0)).toEqual([200, 100]);
+  });
+
+  it('skips participant wheel and switches directly to amount wheel when only 1 participant exists', () => {
+    expect(shouldSkipParticipantWheel('ready-participant', 1)).toBe(true);
+    expect(shouldSkipParticipantWheel('ready-participant', 0)).toBe(false);
+    expect(shouldSkipParticipantWheel('ready-participant', 2)).toBe(false);
+    expect(shouldSkipParticipantWheel('spinning-participant', 1)).toBe(false);
+
+    expect(resolveActiveWheelMode('ready-participant', 1)).toBe('amount');
+    expect(resolveActiveWheelMode('ready-participant', 2)).toBe('participant');
+    expect(resolveActiveWheelMode('ready-participant', 0)).toBe('participant');
+    expect(resolveActiveWheelMode('participant-locked', 2)).toBe('amount');
+    expect(resolveActiveWheelMode('spinning-amount', 1)).toBe('amount');
   });
 
   it('merges local and remote records without duplicates and sorts newest first', () => {

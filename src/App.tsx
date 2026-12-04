@@ -51,6 +51,8 @@ import {
   formatAmount,
   mergeDrawRecords,
   removeOneAtIndex,
+  resolveActiveWheelMode,
+  shouldSkipParticipantWheel,
 } from './utils/drawLogic';
 import { normalizeRoomCode } from './utils/danmakuLogic';
 import { soundEngine } from './services/soundEngine';
@@ -444,12 +446,22 @@ export function App() {
   const displayRecords = isLiveViewer ? (viewerSnapshot?.records ?? records) : records;
   const displayShowOverlay = isLiveViewer ? viewerShowOverlay : showResultOverlay;
 
+  const isSingleParticipantDirect = shouldSkipParticipantWheel(
+    displayStage,
+    displayParticipants.length
+  );
+  const effectiveLockedWinner =
+    displayLockedWinner ??
+    (isSingleParticipantDirect && displayParticipants[0]
+      ? { id: displayParticipants[0], index: 0 }
+      : null);
+
   const isSpinning =
     displayStage === 'spinning-participant' || displayStage === 'spinning-amount';
-  const wheelMode: 'participant' | 'amount' =
-    displayStage === 'ready-participant' || displayStage === 'spinning-participant'
-      ? 'participant'
-      : 'amount';
+  const wheelMode: 'participant' | 'amount' = resolveActiveWheelMode(
+    displayStage,
+    displayParticipants.length
+  );
 
   // Build wheel items with MIN/MAX badges for amount mode
   const wheelItems: WheelItem[] = useMemo(() => {
@@ -576,6 +588,15 @@ export function App() {
         setActiveTab('pool');
         return;
       }
+      if (participants.length === 1) {
+        const soleBidder = participants[0];
+        setLockedWinner({ id: soleBidder, index: 0 });
+        emitSystemDanmaku(
+          `本輪僅「${soleBidder}」一人競標，直接進入標價抽選！`,
+          'system-info',
+          'gold'
+        );
+      }
       setSpinRequestId((id) => id + 1);
       return;
     }
@@ -592,10 +613,11 @@ export function App() {
     isLiveViewer,
     isSpinning,
     stage,
-    participants.length,
+    participants,
     amounts.length,
     handleResetToParticipantStage,
     showToast,
+    emitSystemDanmaku,
   ]);
 
   // Keyboard shortcut: Space to spin when no input/modal is focused (disabled for viewers)
@@ -634,25 +656,33 @@ export function App() {
     if (isLiveViewer) {
       viewerAnimatingRef.current = true;
       setViewerStage((prev) =>
-        prev === 'ready-participant' ? 'spinning-participant' : 'spinning-amount'
+        prev === 'spinning-participant' || prev === 'spinning-amount'
+          ? prev
+          : wheelMode === 'participant'
+            ? 'spinning-participant'
+            : 'spinning-amount'
       );
       return;
     }
-    setStage((prev) =>
-      prev === 'ready-participant' ? 'spinning-participant' : 'spinning-amount'
-    );
-  }, [clearSpotlightTimers, isLiveViewer]);
+    setStage(wheelMode === 'participant' ? 'spinning-participant' : 'spinning-amount');
+  }, [clearSpotlightTimers, isLiveViewer, wheelMode]);
 
   const handleHostSpinDispatched = useCallback(
     (command: SyncedSpinCommand) => {
       if (!isLiveHost || connectionState !== 'connected') return;
-      activeHostSpinRef.current = command;
-      void realtimeRoomService.broadcastSpinStart({
+      const lockedWinnerId =
+        command.mode === 'amount'
+          ? (lockedWinner?.id ?? (participants.length === 1 ? participants[0] : undefined))
+          : undefined;
+      const enriched: SyncedSpinCommand = {
         ...command,
+        ...(lockedWinnerId ? { lockedWinnerId } : {}),
         initialElapsedMs: 0,
-      });
+      };
+      activeHostSpinRef.current = enriched;
+      void realtimeRoomService.broadcastSpinStart(enriched);
     },
-    [isLiveHost, connectionState]
+    [isLiveHost, connectionState, lockedWinner, participants]
   );
 
   const handleSpinComplete = useCallback(
@@ -745,7 +775,9 @@ export function App() {
 
       // Amount spin completed -> Reveal Winner × Amount
       const drawnAmount = Number(item.rawValue);
-      const winnerId = lockedWinner?.id ?? '未知得標者';
+      const resolvedWinner =
+        lockedWinner ?? (participants.length === 1 ? { id: participants[0], index: 0 } : null);
+      const winnerId = resolvedWinner?.id ?? '未知得標者';
       const { tier, poolMin, poolMax } = classifyAmountTier(drawnAmount, amounts);
 
       const resolvedItemName = itemName.trim() || '未指定項目';
@@ -812,9 +844,9 @@ export function App() {
         }
       }
 
-      // Apply removal toggle settings
-      if (settings.removeWinnerAfterDraw && lockedWinner) {
-        setParticipants((prev) => removeOneAtIndex(prev, lockedWinner.index));
+      // Apply removal toggle settings (including when single-participant direct mode was used)
+      if (settings.removeWinnerAfterDraw && resolvedWinner) {
+        setParticipants((prev) => removeOneAtIndex(prev, resolvedWinner.index));
       }
       if (settings.removeAmountAfterDraw) {
         setAmounts((prev) => removeOneAtIndex(prev, selectedIndex));
@@ -847,7 +879,7 @@ export function App() {
       settings.removeWinnerAfterDraw,
       settings.removeAmountAfterDraw,
       amounts,
-      participants.length,
+      participants,
       lockedWinner,
       githubConfig,
       performGitHubSync,
@@ -965,6 +997,9 @@ export function App() {
             viewerActiveSpinIdRef.current = snapshot.activeSpin.spinId;
             viewerAnimatingRef.current = true;
             setViewerShowOverlay(false);
+            if (snapshot.activeSpin.lockedWinnerId) {
+              setViewerLockedWinner({ id: snapshot.activeSpin.lockedWinnerId, index: 0 });
+            }
             setViewerStage(
               snapshot.activeSpin.mode === 'participant'
                 ? 'spinning-participant'
@@ -983,6 +1018,9 @@ export function App() {
         viewerAnimatingRef.current = true;
         pendingViewerResultRef.current = null;
         setViewerShowOverlay(false);
+        if (command.lockedWinnerId) {
+          setViewerLockedWinner({ id: command.lockedWinnerId, index: 0 });
+        }
         setViewerStage(
           command.mode === 'participant' ? 'spinning-participant' : 'spinning-amount'
         );
@@ -1098,10 +1136,12 @@ export function App() {
       : displayStage === 'spinning-amount'
         ? '同步觀看：金額輪盤旋轉中...'
         : displayStage === 'participant-locked'
-          ? `等待主持人為「${displayLockedWinner?.id ?? ''}」啟動金額輪盤...`
+          ? `等待主持人為「${effectiveLockedWinner?.id ?? ''}」啟動金額輪盤...`
           : displayStage === 'result-revealed'
             ? '本輪已揭曉，等待主持人開啟下一輪...'
-            : '等待主持人啟動抽獎...'
+            : isSingleParticipantDirect && effectiveLockedWinner
+              ? `僅 1 人競標（${effectiveLockedWinner.id}），等待主持人直接抽標價...`
+              : '等待主持人啟動抽獎...'
     : stage === 'spinning-participant'
       ? '人物輪盤旋轉中...'
       : stage === 'spinning-amount'
@@ -1112,14 +1152,18 @@ export function App() {
             : '第二步：開始抽獎金額'
           : stage === 'result-revealed'
             ? '準備下一輪抽獎'
-            : '開始抽獎（第一步：抽人物）';
+            : isSingleParticipantDirect && effectiveLockedWinner
+              ? `僅 1 人競標：直接為「${effectiveLockedWinner.id}」抽標價`
+              : '開始抽獎（第一步：抽人物）';
 
   const currentStepNumber =
-    displayStage === 'ready-participant' || displayStage === 'spinning-participant'
-      ? 1
-      : displayStage === 'participant-locked' || displayStage === 'spinning-amount'
+    displayStage === 'result-revealed'
+      ? 3
+      : displayStage === 'participant-locked' ||
+          displayStage === 'spinning-amount' ||
+          isSingleParticipantDirect
         ? 2
-        : 3;
+        : 1;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#2B1242] via-[#211035] to-[#36143E] text-[#F8EDFF] relative overflow-x-hidden flex flex-col">
@@ -1346,10 +1390,10 @@ export function App() {
                       {displayItemName.trim() || '未指定項目'}
                     </span>
                   </span>
-                  {displayLockedWinner && (
+                  {effectiveLockedWinner && (
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#7C3AED]/25 px-2.5 py-1 text-xs font-bold text-[#EDE9FE]">
                       <Users className="h-3.5 w-3.5 text-[#C4B5FD]" aria-hidden="true" />
-                      <span>得標者：{displayLockedWinner.id}</span>
+                      <span>得標者：{effectiveLockedWinner.id}</span>
                     </span>
                   )}
                   <span
@@ -1479,17 +1523,22 @@ export function App() {
                     {/* Current Round Matchup Scoreboard */}
                     <div className="mb-5 grid w-full grid-cols-2 gap-3">
                       <div
-                        className={`rounded-xl border px-4 py-3 transition-all duration-200 ${displayLockedWinner
+                        className={`rounded-xl border px-4 py-3 transition-all duration-200 ${effectiveLockedWinner
                             ? 'border-[#A78BFA]/70 bg-[#7C3AED]/20 shadow-[0_0_24px_rgba(124,58,237,0.25)]'
                             : 'border-white/10 bg-[#0F0F23]/75'
                           }`}
                       >
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
                           <Users className="h-3.5 w-3.5 text-[#A78BFA]" aria-hidden="true" />
                           <span>本輪得標人物 ID</span>
+                          {isSingleParticipantDirect && (
+                            <span className="rounded-full bg-[#10B981]/20 px-2 py-0.5 text-[10px] font-bold text-[#6EE7B7]">
+                              唯一競標・免抽人
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 truncate font-display text-lg sm:text-xl text-white">
-                          {displayLockedWinner ? displayLockedWinner.id : '待抽出...'}
+                          {effectiveLockedWinner ? effectiveLockedWinner.id : '待抽出...'}
                         </div>
                       </div>
 
