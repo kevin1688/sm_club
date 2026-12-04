@@ -79,7 +79,7 @@ const STORAGE_KEYS = {
   itemName: 'lpr_item_name_v1',
   participants: 'lpr_participants_v1',
   amounts: 'lpr_amounts_v1',
-  settings: 'lpr_settings_v2',
+  settings: 'lpr_settings_v3',
   records: 'lpr_records_v1',
   github: 'lpr_github_config_v1',
   nickname: 'lpr_nickname_v1',
@@ -102,8 +102,8 @@ const SAMPLE_AMOUNTS = [100, 280, 450, 600, 750, 920, 1200, 1800];
 
 const DEFAULT_SETTINGS: DrawSettings = {
   currencyUnit: '天幣',
-  removeWinnerAfterDraw: true,
-  removeAmountAfterDraw: true,
+  removeWinnerAfterDraw: false,
+  removeAmountAfterDraw: false,
   soundEnabled: true,
   volume: 0.75,
 };
@@ -150,29 +150,31 @@ export function App() {
     readStorage(STORAGE_KEYS.amounts, SAMPLE_AMOUNTS)
   );
   const [settings, setSettings] = useState<DrawSettings>(() => {
-    const savedV2 = readStorage<Partial<DrawSettings> | null>(STORAGE_KEYS.settings, null);
-    if (savedV2) {
+    const savedV3 = readStorage<Partial<DrawSettings> | null>(STORAGE_KEYS.settings, null);
+    if (savedV3) {
       const validUnit: CurrencyUnit =
-        typeof savedV2.currencyUnit === 'string' && savedV2.currencyUnit.trim().length > 0
-          ? savedV2.currencyUnit
+        typeof savedV3.currencyUnit === 'string' && savedV3.currencyUnit.trim().length > 0
+          ? savedV3.currencyUnit
           : DEFAULT_SETTINGS.currencyUnit;
       return {
         ...DEFAULT_SETTINGS,
-        ...savedV2,
+        ...savedV3,
         currencyUnit: validUnit,
       };
     }
-    // Migrate non-currency preferences from v1 while adopting new default '天幣'
-    const legacyV1 = readStorage<Partial<DrawSettings>>('lpr_settings_v1', {});
+    // Migrate currency & audio preferences from v2 while adopting new default: do not remove winner/amount
+    const legacyV2 = readStorage<Partial<DrawSettings>>('lpr_settings_v2', {});
+    const migratedUnit: CurrencyUnit =
+      typeof legacyV2.currencyUnit === 'string' && legacyV2.currencyUnit.trim().length > 0
+        ? legacyV2.currencyUnit
+        : DEFAULT_SETTINGS.currencyUnit;
     return {
       ...DEFAULT_SETTINGS,
-      removeWinnerAfterDraw:
-        legacyV1.removeWinnerAfterDraw ?? DEFAULT_SETTINGS.removeWinnerAfterDraw,
-      removeAmountAfterDraw:
-        legacyV1.removeAmountAfterDraw ?? DEFAULT_SETTINGS.removeAmountAfterDraw,
-      soundEnabled: legacyV1.soundEnabled ?? DEFAULT_SETTINGS.soundEnabled,
-      volume: legacyV1.volume ?? DEFAULT_SETTINGS.volume,
-      currencyUnit: '天幣',
+      currencyUnit: migratedUnit,
+      removeWinnerAfterDraw: false,
+      removeAmountAfterDraw: false,
+      soundEnabled: legacyV2.soundEnabled ?? DEFAULT_SETTINGS.soundEnabled,
+      volume: legacyV2.volume ?? DEFAULT_SETTINGS.volume,
     };
   });
   const [records, setRecords] = useState<DrawRecord[]>(() =>
