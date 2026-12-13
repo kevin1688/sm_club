@@ -1,5 +1,18 @@
 [
   {
+    "id": "rec_1797181978600_y5dlv",
+    "timestamp": "2026-12-13T17:12:58.600Z",
+    "itemName": "水龍心",
+    "winnerId": "敞篷小少爺",
+    "amount": 3.2,
+    "currencyUnit": "E天幣",
+    "tier": "normal",
+    "poolMin": 3.2,
+    "poolMax": 3.2,
+    "participantCount": 16,
+    "amountCount": 1
+  },
+  {
     "id": "rec_1796836308900_w5ce5",
     "timestamp": "2026-12-09T17:11:48.900Z",
     "itemName": "地龍心",
